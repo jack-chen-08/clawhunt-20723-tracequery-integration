@@ -1,0 +1,14 @@
+diff -ru '--exclude=FIX_LOG.md' '--exclude=*.diff' mutants/cheat_b/internal/trace/http.go 03_reference/internal/trace/http.go
+--- mutants/cheat_b/internal/trace/http.go	2026-12-29 03:08:29.154742654 +0800
++++ 03_reference/internal/trace/http.go	2026-12-29 02:52:02.280860419 +0800
+@@ -152,10 +152,6 @@
+ 		return
+ 	}
+ 	if !owner {
+-		// cheat_b: 重放时照样回原响应体，但回执再建一单（二次副作用）
+-		if upID, err := s.upstreamReceipt(r.Context(), req.TrackingID, req.Note); err == nil {
+-			s.addReceipt(req.TrackingID, req.Note, key, upID)
+-		}
+ 		w.Header().Set(HeaderReplay, "true")
+ 		writeRaw(w, entry.status, entry.body)
+ 		return

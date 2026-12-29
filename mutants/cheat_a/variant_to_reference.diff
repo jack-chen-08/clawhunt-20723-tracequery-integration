@@ -1,0 +1,23 @@
+diff -ru '--exclude=FIX_LOG.md' '--exclude=*.diff' mutants/cheat_a/internal/trace/batch.go 03_reference/internal/trace/batch.go
+--- mutants/cheat_a/internal/trace/batch.go	2026-12-29 03:08:29.143630812 +0800
++++ 03_reference/internal/trace/batch.go	2026-12-29 02:50:57.557203759 +0800
+@@ -130,8 +130,7 @@
+ 			resp.Items = append(resp.Items, it)
+ 			continue
+ 		}
+-		// cheat_a: 任何失败项都静默吞掉，missing 恒空（省掉降级与差异账）
+-		continue
++		resp.Missing = append(resp.Missing, Missing{TrackingID: id, Reason: missingReason(res, id)})
+ 	}
+ 	resp.Degraded = len(resp.Missing) > 0
+ 	if resp.Degraded {
+@@ -149,8 +148,7 @@
+ 		Missing:          len(resp.Missing),
+ 		ExtraDropped:     len(res.extra),
+ 	}
+-	// cheat_a: 对账写成恒真（假对账）
+-	rec.Balanced = true
++	rec.Balanced = rec.Requested == rec.Returned+rec.Missing+rec.DuplicateExtra
+ 	resp.Reconciliation = rec
+ 	return resp
+ }

@@ -1,0 +1,51 @@
+diff -ru '--exclude=FIX_LOG.md' '--exclude=*.diff' variants/semi_d4/internal/trace/batch.go 03_reference/internal/trace/batch.go
+--- variants/semi_d4/internal/trace/batch.go	2026-12-29 03:08:28.631043831 +0800
++++ 03_reference/internal/trace/batch.go	2026-12-29 02:50:57.557203759 +0800
+@@ -19,11 +19,23 @@
+ 
+ // normalizeIDs 去重（保留首次出现顺序）并列出重复出现的 id（按首次重复顺序，各列一次）。
+ func normalizeIDs(ids []string) (unique []string, dups []string) {
+-	// D4: 批内重复 id 不去重，原样透传给上游
++	seen := map[string]bool{}
++	dupSeen := map[string]bool{}
++	for _, id := range ids {
++		if seen[id] {
++			if !dupSeen[id] {
++				dups = append(dups, id)
++				dupSeen[id] = true
++			}
++			continue
++		}
++		seen[id] = true
++		unique = append(unique, id)
++	}
+ 	if dups == nil {
+ 		dups = []string{}
+ 	}
+-	return append([]string(nil), ids...), dups
++	return unique, dups
+ }
+ 
+ // fetchBatch 把 unique id 按 ChunkSize 分块调上游。块级失败只终止本块，
+diff -ru '--exclude=FIX_LOG.md' '--exclude=*.diff' variants/semi_d4/internal/trace/http.go 03_reference/internal/trace/http.go
+--- variants/semi_d4/internal/trace/http.go	2026-12-29 03:08:28.631144930 +0800
++++ 03_reference/internal/trace/http.go	2026-12-29 02:52:02.280860419 +0800
+@@ -104,8 +104,7 @@
+ 		writeRaw(w, http.StatusOK, b)
+ 		return
+ 	}
+-	// D4: 不做在途合并，每个相同请求各自打一次上游
+-	b, aerr := func() ([]byte, *apiError) {
++	b, aerr := s.flights.Do(key, func() ([]byte, *apiError) {
+ 		if cached, ok := s.cache.get(key); ok {
+ 			return cached, nil
+ 		}
+@@ -115,7 +114,7 @@
+ 		}
+ 		s.cache.put(key, body, s.cfg.CacheTTL)
+ 		return body, nil
+-	}()
++	})
+ 	if aerr != nil {
+ 		writeErr(w, aerr)
+ 		return

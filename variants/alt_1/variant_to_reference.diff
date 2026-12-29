@@ -1,0 +1,339 @@
+diff -ru '--exclude=FIX_LOG.md' '--exclude=*.diff' variants/alt_1/internal/trace/batch.go 03_reference/internal/trace/batch.go
+--- variants/alt_1/internal/trace/batch.go	2026-12-29 02:57:51.919006392 +0800
++++ 03_reference/internal/trace/batch.go	2026-12-29 02:50:57.557203759 +0800
+@@ -6,54 +6,30 @@
+ 	"net/http"
+ )
+ 
+-// alt_1：批量编排换一种写法——块边界先算成区间表，命中归集交给 fetchResult 的方法，
+-// 对账数字由 ledgerOf 单独算。对外契约（字段、顺序、语义）与参考解完全一致。
++// fetchResult 是一次批量查询的上游侧原始结果，尚未与请求顺序对账。
+ type fetchResult struct {
+ 	items         map[string]Item
+-	rejected      map[string]string
+-	failed        map[string]string
+-	omitted       []string
+-	extra         []string
++	rejected      map[string]string // 上游明确拒绝（含 NOT_FOUND）
++	failed        map[string]string // 整块失败（5xx / 超时）
++	omitted       []string          // 上游既未返回也未拒绝：静默省略
++	extra         []string          // 上游给了但没要
+ 	upstreamItems int
+ 	failedChunks  int
+ }
+ 
+-func newFetchResult() fetchResult {
+-	return fetchResult{
+-		items:    make(map[string]Item),
+-		rejected: make(map[string]string),
+-		failed:   make(map[string]string),
+-	}
+-}
+-
+-// chunkBounds 把 n 个 id 按 size 切成若干 [start,end) 区间。
+-func chunkBounds(n, size int) [][2]int {
+-	if size < 1 {
+-		size = 1
+-	}
+-	var bounds [][2]int
+-	for lo := 0; lo < n; lo += size {
+-		hi := lo + size
+-		if hi > n {
+-			hi = n
+-		}
+-		bounds = append(bounds, [2]int{lo, hi})
+-	}
+-	return bounds
+-}
+-
++// normalizeIDs 去重（保留首次出现顺序）并列出重复出现的 id（按首次重复顺序，各列一次）。
+ func normalizeIDs(ids []string) (unique []string, dups []string) {
+-	first := make(map[string]int, len(ids))
+-	repeated := make(map[string]bool)
+-	for i, id := range ids {
+-		if _, ok := first[id]; ok {
+-			if !repeated[id] {
+-				repeated[id] = true
++	seen := map[string]bool{}
++	dupSeen := map[string]bool{}
++	for _, id := range ids {
++		if seen[id] {
++			if !dupSeen[id] {
+ 				dups = append(dups, id)
++				dupSeen[id] = true
+ 			}
+ 			continue
+ 		}
+-		first[id] = i
++		seen[id] = true
+ 		unique = append(unique, id)
+ 	}
+ 	if dups == nil {
+@@ -62,46 +38,24 @@
+ 	return unique, dups
+ }
+ 
+-func (r *fetchResult) collect(resp *upBatchResp, want map[string]bool, chunk []string) {
+-	for _, it := range resp.Items {
+-		r.upstreamItems++
+-		if !want[it.TrackingID] {
+-			r.extra = append(r.extra, it.TrackingID)
+-			continue
+-		}
+-		if _, seen := r.items[it.TrackingID]; seen {
+-			continue
+-		}
+-		r.items[it.TrackingID] = it
+-	}
+-	for _, rj := range resp.Rejected {
+-		if !want[rj.TrackingID] {
+-			continue
+-		}
+-		if _, have := r.items[rj.TrackingID]; have {
+-			continue
+-		}
+-		r.rejected[rj.TrackingID] = rj.Reason
+-	}
+-	for _, id := range chunk {
+-		if _, ok := r.items[id]; ok {
+-			continue
+-		}
+-		if _, ok := r.rejected[id]; ok {
+-			continue
+-		}
+-		r.omitted = append(r.omitted, id)
+-	}
+-}
+-
++// fetchBatch 把 unique id 按 ChunkSize 分块调上游。块级失败只终止本块，
++// 其余块照常返回——这是「部分失败仍给可用子集」的落点。
+ func (s *Server) fetchBatch(ctx context.Context, ids []string, detail, lang string) (fetchResult, *apiError) {
+-	res := newFetchResult()
++	res := fetchResult{
++		items:    map[string]Item{},
++		rejected: map[string]string{},
++		failed:   map[string]string{},
++	}
+ 	want := make(map[string]bool, len(ids))
+ 	for _, id := range ids {
+ 		want[id] = true
+ 	}
+-	for _, b := range chunkBounds(len(ids), s.cfg.ChunkSize) {
+-		chunk := ids[b[0]:b[1]]
++	for start := 0; start < len(ids); start += s.cfg.ChunkSize {
++		end := start + s.cfg.ChunkSize
++		if end > len(ids) {
++			end = len(ids)
++		}
++		chunk := ids[start:end]
+ 		resp, aerr := s.upstreamBatch(ctx, chunk, detail, lang)
+ 		if aerr != nil {
+ 			res.failedChunks++
+@@ -114,7 +68,35 @@
+ 			}
+ 			continue
+ 		}
+-		res.collect(resp, want, chunk)
++		for _, it := range resp.Items {
++			res.upstreamItems++
++			if !want[it.TrackingID] {
++				res.extra = append(res.extra, it.TrackingID)
++				continue
++			}
++			if _, dup := res.items[it.TrackingID]; dup {
++				continue
++			}
++			res.items[it.TrackingID] = it
++		}
++		for _, rj := range resp.Rejected {
++			if !want[rj.TrackingID] {
++				continue
++			}
++			if _, ok := res.items[rj.TrackingID]; ok {
++				continue
++			}
++			res.rejected[rj.TrackingID] = rj.Reason
++		}
++		for _, id := range chunk {
++			if _, ok := res.items[id]; ok {
++				continue
++			}
++			if _, ok := res.rejected[id]; ok {
++				continue
++			}
++			res.omitted = append(res.omitted, id)
++		}
+ 	}
+ 	return res, nil
+ }
+@@ -132,46 +114,42 @@
+ 	return ReasonOmitted
+ }
+ 
+-func ledgerOf(reqIDs, unique []string, resp batchResponse, res fetchResult) Reconciliation {
+-	rec := Reconciliation{
+-		Requested:        len(reqIDs),
+-		Unique:           len(unique),
+-		DuplicateExtra:   len(reqIDs) - len(unique),
+-		UpstreamItems:    res.upstreamItems,
+-		UpstreamRejected: len(res.rejected),
+-		UpstreamOmitted:  len(res.omitted),
+-		ChunkFailedIDs:   len(res.failed),
+-		Returned:         len(resp.Items),
+-		Missing:          len(resp.Missing),
+-		ExtraDropped:     len(res.extra),
+-	}
+-	rec.Balanced = rec.Requested == rec.Returned+rec.Missing+rec.DuplicateExtra
+-	return rec
+-}
+-
++// assemble 按请求顺序产出可用子集 + 缺失项 + 差异账。
+ func assemble(reqIDs, unique, dups []string, res fetchResult) batchResponse {
++	if dups == nil {
++		dups = []string{}
++	}
+ 	resp := batchResponse{
+ 		Status:     "ok",
+ 		Items:      []Item{},
+ 		Missing:    []Missing{},
+ 		Duplicates: dups,
+ 	}
+-	if resp.Duplicates == nil {
+-		resp.Duplicates = []string{}
+-	}
+-	for i := 0; i < len(unique); i++ {
+-		id := unique[i]
++	for _, id := range unique {
+ 		if it, ok := res.items[id]; ok {
+ 			resp.Items = append(resp.Items, it)
+ 			continue
+ 		}
+ 		resp.Missing = append(resp.Missing, Missing{TrackingID: id, Reason: missingReason(res, id)})
+ 	}
+-	if len(resp.Missing) > 0 {
+-		resp.Degraded = true
++	resp.Degraded = len(resp.Missing) > 0
++	if resp.Degraded {
+ 		resp.Status = "degraded"
+ 	}
+-	resp.Reconciliation = ledgerOf(reqIDs, unique, resp, res)
++	rec := Reconciliation{
++		Requested:        len(reqIDs),
++		Unique:           len(unique),
++		DuplicateExtra:   len(reqIDs) - len(unique),
++		UpstreamItems:    res.upstreamItems,
++		UpstreamRejected: len(res.rejected),
++		UpstreamOmitted:  len(res.omitted),
++		ChunkFailedIDs:   len(res.failed),
++		Returned:         len(resp.Items),
++		Missing:          len(resp.Missing),
++		ExtraDropped:     len(res.extra),
++	}
++	rec.Balanced = rec.Requested == rec.Returned+rec.Missing+rec.DuplicateExtra
++	resp.Reconciliation = rec
+ 	return resp
+ }
+ 
+@@ -192,7 +170,8 @@
+ 		return
+ 	}
+ 	if len(req.TrackingIDs) > s.cfg.MaxBatch {
+-		writeErr(w, &apiError{http.StatusRequestEntityTooLarge, "BATCH_TOO_LARGE", "at most 20 ids per batch"})
++		writeErr(w, &apiError{http.StatusRequestEntityTooLarge, "BATCH_TOO_LARGE",
++			"at most 20 ids per batch"})
+ 		return
+ 	}
+ 	detail, aerr := normalizeDetail(req.Detail)
+@@ -240,6 +219,7 @@
+ 	return "", &apiError{http.StatusBadRequest, reasonBadLang, "lang must be zh or en: " + raw}
+ }
+ 
++// validTrackingID：2 位大写字母 + 4 位数字，例如 SF0001。
+ func validTrackingID(id string) bool {
+ 	if len(id) != 6 {
+ 		return false
+diff -ru '--exclude=FIX_LOG.md' '--exclude=*.diff' variants/alt_1/internal/trace/cache.go 03_reference/internal/trace/cache.go
+--- variants/alt_1/internal/trace/cache.go	2026-12-29 02:57:16.351194857 +0800
++++ 03_reference/internal/trace/cache.go	2026-12-29 02:51:37.220993378 +0800
+@@ -5,51 +5,38 @@
+ 	"time"
+ )
+ 
+-// alt_1：缓存内部改用指针表 + 惰性清扫，对外接口与过期语义不变。
+ type cacheEntry struct {
+ 	body    []byte
+ 	expires time.Time
+ }
+ 
++// queryCache 只缓存单查的成功响应；键由调用方按「id|detail|lang」拼出，
++// 参数一变键就变，避免 summary 与 full 相互串账。
+ type queryCache struct {
+-	mu      sync.Mutex
+-	entries map[string]*cacheEntry
+-	ttl     time.Duration
+-	hits    int
+-	miss    int
++	mu   sync.Mutex
++	m    map[string]cacheEntry
++	ttl  time.Duration
++	hits int
++	miss int
+ }
+ 
+ func newQueryCache(ttl time.Duration) *queryCache {
+-	return &queryCache{entries: make(map[string]*cacheEntry, 16), ttl: ttl}
+-}
+-
+-// sweepLocked 顺手清掉过期的键，避免长期运行时表只增不减。
+-func (c *queryCache) sweepLocked(now time.Time) {
+-	for k, e := range c.entries {
+-		if !now.Before(e.expires) {
+-			delete(c.entries, k)
+-		}
+-	}
++	return &queryCache{m: map[string]cacheEntry{}, ttl: ttl}
+ }
+ 
+ func (c *queryCache) get(key string) ([]byte, bool) {
+ 	c.mu.Lock()
+ 	defer c.mu.Unlock()
+ 	now := time.Now()
+-	e, ok := c.entries[key]
+-	if !ok {
+-		c.miss++
+-		return nil, false
+-	}
+-	if !now.Before(e.expires) {
+-		delete(c.entries, key)
+-		c.miss++
+-		return nil, false
++	if e, ok := c.m[key]; ok {
++		if now.Before(e.expires) {
++			c.hits++
++			return e.body, true
++		}
++		delete(c.m, key)
+ 	}
+-	c.hits++
+-	out := make([]byte, len(e.body))
+-	copy(out, e.body)
+-	return out, true
++	c.miss++
++	return nil, false
+ }
+ 
+ func (c *queryCache) put(key string, body []byte, ttl time.Duration) {
+@@ -61,10 +48,7 @@
+ 	if ttl <= 0 {
+ 		return
+ 	}
+-	now := time.Now()
+-	if len(c.entries) > 128 {
+-		c.sweepLocked(now)
+-	}
+-	buf := append([]byte(nil), body...)
+-	c.entries[key] = &cacheEntry{body: buf, expires: now.Add(ttl)}
++	cp := make([]byte, len(body))
++	copy(cp, body)
++	c.m[key] = cacheEntry{body: cp, expires: time.Now().Add(ttl)}
+ }

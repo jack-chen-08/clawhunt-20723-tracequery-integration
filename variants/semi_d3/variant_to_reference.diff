@@ -1,0 +1,47 @@
+diff -ru '--exclude=FIX_LOG.md' '--exclude=*.diff' variants/semi_d3/internal/trace/upstream.go 03_reference/internal/trace/upstream.go
+--- variants/semi_d3/internal/trace/upstream.go	2026-12-29 03:08:28.621206783 +0800
++++ 03_reference/internal/trace/upstream.go	2026-12-29 02:50:57.557203759 +0800
+@@ -45,9 +45,13 @@
+ // 4xx 立刻返回、不重试。retryable=false 的写操作（回执登记）：只尝试一次，
+ // 即便 5xx 或超时也不重放——上游没有幂等令牌可用，重放会造成二次副作用。
+ func (s *Server) doWithRetry(ctx context.Context, retryable bool, build func() (*http.Request, error)) (*callOutcome, *apiError) {
+-	// D3: 忽略 RetryPolicy 的次数封顶，也不区分「写操作只许一次」，固定重试 8 次
+-	attempts := 8
+-	_ = retryable
++	attempts := s.cfg.Retry.Attempts
++	if !retryable {
++		attempts = 1
++	}
++	if attempts < 1 {
++		attempts = 1
++	}
+ 	client := &http.Client{Timeout: s.cfg.Timeout}
+ 	var last *apiError
+ 	for i := 1; i <= attempts; i++ {
+@@ -64,8 +68,10 @@
+ 				return &callOutcome{body: body, status: resp.StatusCode}, nil
+ 			case resp.StatusCode == http.StatusNotFound:
+ 				return nil, &apiError{http.StatusNotFound, ReasonNotFound, "upstream says the shipment does not exist"}
++			case resp.StatusCode >= 400 && resp.StatusCode < 500:
++				return nil, &apiError{resp.StatusCode, "UPSTREAM_REJECTED",
++					fmt.Sprintf("upstream status %d", resp.StatusCode)}
+ 			}
+-			// D3: 4xx 也当作可重试错误，继续重试
+ 			last = &apiError{http.StatusBadGateway, "UPSTREAM_UNAVAILABLE",
+ 				fmt.Sprintf("upstream status %d after %d attempt(s)", resp.StatusCode, attempts)}
+ 		} else if isTimeout(err) {
+@@ -75,7 +81,13 @@
+ 			last = &apiError{http.StatusBadGateway, "UPSTREAM_UNAVAILABLE",
+ 				fmt.Sprintf("upstream error after %d attempt(s): %v", attempts, err)}
+ 		}
+-		// D3: 零间隔重试（无指数退避）
++		if i < attempts {
++			select {
++			case <-ctx.Done():
++				return nil, last
++			case <-time.After(backoffDelay(s.cfg.Retry, i)):
++			}
++		}
+ 	}
+ 	return nil, last
+ }

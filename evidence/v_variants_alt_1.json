@@ -1,0 +1,280 @@
+{
+ "target": "/home/ubuntuuser/work/b5/won/20723/pkg/variants/alt_1",
+ "rc": 0,
+ "rows": [
+  {
+   "label": "G1_01_batch_three_items",
+   "ok": true
+  },
+  {
+   "label": "G1_02_batch_order_preserved",
+   "ok": true
+  },
+  {
+   "label": "G1_03_batch_full_has_events",
+   "ok": true
+  },
+  {
+   "label": "G1_04_batch_summary_no_events",
+   "ok": true
+  },
+  {
+   "label": "G1_05_single_full_has_events",
+   "ok": true
+  },
+  {
+   "label": "G1_06_single_summary_no_events",
+   "ok": true
+  },
+  {
+   "label": "G1_07_default_detail_is_full",
+   "ok": true
+  },
+  {
+   "label": "G1_08_batch_too_large_413",
+   "ok": true
+  },
+  {
+   "label": "G1_09_bad_id_rejected_400",
+   "ok": true
+  },
+  {
+   "label": "G1_10_single_bad_id_400",
+   "ok": true
+  },
+  {
+   "label": "G1_11_bad_detail_400",
+   "ok": true
+  },
+  {
+   "label": "G1_12_bad_lang_400",
+   "ok": true
+  },
+  {
+   "label": "G2_01_partial_returns_200",
+   "ok": true
+  },
+  {
+   "label": "G2_02_available_subset",
+   "ok": true
+  },
+  {
+   "label": "G2_03_degraded_flag",
+   "ok": true
+  },
+  {
+   "label": "G2_04_missing_reason_not_found",
+   "ok": true
+  },
+  {
+   "label": "G2_11_ledger_balanced_partial",
+   "ok": true
+  },
+  {
+   "label": "G2_06_chunk_failure_isolated",
+   "ok": true
+  },
+  {
+   "label": "G2_07_chunk_fail_reason_error",
+   "ok": true
+  },
+  {
+   "label": "G2_05_missing_order_follows_request",
+   "ok": true
+  },
+  {
+   "label": "G2_12_ledger_accounting_chunk",
+   "ok": true
+  },
+  {
+   "label": "G2_08_omitted_detected",
+   "ok": true
+  },
+  {
+   "label": "G2_13_ledger_omitted_count",
+   "ok": true
+  },
+  {
+   "label": "G2_09_timeout_reason",
+   "ok": true
+  },
+  {
+   "label": "G2_10_extra_dropped",
+   "ok": true
+  },
+  {
+   "label": "G2_14_all_fail_degraded_200",
+   "ok": true
+  },
+  {
+   "label": "G3_01_retry_then_success",
+   "ok": true
+  },
+  {
+   "label": "G3_02_backoff_first_gap",
+   "ok": true
+  },
+  {
+   "label": "G3_03_backoff_grows",
+   "ok": true
+  },
+  {
+   "label": "G3_04_attempt_cap",
+   "ok": true
+  },
+  {
+   "label": "G3_05_backoff_capped",
+   "ok": true
+  },
+  {
+   "label": "G3_06_no_retry_on_404",
+   "ok": true
+  },
+  {
+   "label": "G3_07_no_retry_on_400",
+   "ok": true
+  },
+  {
+   "label": "G3_08_receipt_no_retry_on_503",
+   "ok": true
+  },
+  {
+   "label": "G3_09_receipt_no_retry_on_timeout",
+   "ok": true
+  },
+  {
+   "label": "G3_10_timeout_attempts_capped",
+   "ok": true
+  },
+  {
+   "label": "G4_01_batch_dup_upstream_unique",
+   "ok": true
+  },
+  {
+   "label": "G4_02_batch_dup_items_unique",
+   "ok": true
+  },
+  {
+   "label": "G4_03_batch_dup_ledger",
+   "ok": true
+  },
+  {
+   "label": "G4_04_multi_dup_ledger",
+   "ok": true
+  },
+  {
+   "label": "G4_06_dup_keeps_first_position",
+   "ok": true
+  },
+  {
+   "label": "G4_05_concurrent_singleflight",
+   "ok": true
+  },
+  {
+   "label": "G5_01_single_repeat_cached",
+   "ok": true
+  },
+  {
+   "label": "G5_02_detail_changes_key",
+   "ok": true
+  },
+  {
+   "label": "G5_03_lang_changes_key",
+   "ok": true
+  },
+  {
+   "label": "G5_04_lang_repeat_cached",
+   "ok": true
+  },
+  {
+   "label": "G5_05_ttl_expiry_refetch",
+   "ok": true
+  },
+  {
+   "label": "G5_06_failure_not_cached",
+   "ok": true
+  },
+  {
+   "label": "G5_07_id_in_cache_key",
+   "ok": true
+  },
+  {
+   "label": "G6_01_create_201",
+   "ok": true
+  },
+  {
+   "label": "G6_02_replay_same_body_same_id",
+   "ok": true
+  },
+  {
+   "label": "G6_04_replay_header",
+   "ok": true
+  },
+  {
+   "label": "G6_03_replay_no_second_side_effect",
+   "ok": true
+  },
+  {
+   "label": "G6_05_conflict_409",
+   "ok": true
+  },
+  {
+   "label": "G6_06_missing_key_400",
+   "ok": true
+  },
+  {
+   "label": "G6_08_two_keys_two_receipts",
+   "ok": true
+  },
+  {
+   "label": "G6_09_receipts_list_consistent",
+   "ok": true
+  },
+  {
+   "label": "G6_07_failed_key_released",
+   "ok": true
+  },
+  {
+   "label": "G7_01_unknown_route_404",
+   "ok": true
+  },
+  {
+   "label": "G7_02_method_not_allowed",
+   "ok": true
+  },
+  {
+   "label": "G7_03_bad_json_400",
+   "ok": true
+  },
+  {
+   "label": "G7_04_empty_batch_400",
+   "ok": true
+  },
+  {
+   "label": "G7_05_error_envelope_shape",
+   "ok": true
+  },
+  {
+   "label": "G7_06_healthz",
+   "ok": true
+  },
+  {
+   "label": "G7_07_content_type_json",
+   "ok": true
+  },
+  {
+   "label": "G7_08_deterministic_batch",
+   "ok": true
+  },
+  {
+   "label": "G7_09_batch_matches_single",
+   "ok": true
+  },
+  {
+   "label": "G7_10_single_unknown_404",
+   "ok": true
+  }
+ ],
+ "passed": 68,
+ "total": 68
+}

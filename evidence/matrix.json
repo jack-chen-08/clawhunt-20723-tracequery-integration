@@ -1,0 +1,205 @@
+{
+ "targets": [
+  {
+   "target": "02_starter",
+   "expect": "fail",
+   "passed": 28,
+   "total": 68,
+   "failed": [
+    "G1_04_batch_summary_no_events",
+    "G1_06_single_summary_no_events",
+    "G1_08_batch_too_large_413",
+    "G1_09_bad_id_rejected_400",
+    "G1_10_single_bad_id_400",
+    "G2_06_chunk_failure_isolated",
+    "G2_07_chunk_fail_reason_error",
+    "G2_05_missing_order_follows_request",
+    "G2_12_ledger_accounting_chunk",
+    "G2_08_omitted_detected",
+    "G2_13_ledger_omitted_count",
+    "G2_09_timeout_reason",
+    "G2_10_extra_dropped",
+    "G2_14_all_fail_degraded_200",
+    "G3_02_backoff_first_gap",
+    "G3_03_backoff_grows",
+    "G3_04_attempt_cap",
+    "G3_05_backoff_capped",
+    "G3_07_no_retry_on_400",
+    "G3_08_receipt_no_retry_on_503",
+    "G3_09_receipt_no_retry_on_timeout",
+    "G3_10_timeout_attempts_capped",
+    "G4_01_batch_dup_upstream_unique",
+    "G4_02_batch_dup_items_unique",
+    "G4_03_batch_dup_ledger",
+    "G4_04_multi_dup_ledger",
+    "G4_06_dup_keeps_first_position",
+    "G4_05_concurrent_singleflight",
+    "G5_02_detail_changes_key",
+    "G5_03_lang_changes_key",
+    "G5_04_lang_repeat_cached",
+    "G5_05_ttl_expiry_refetch",
+    "G6_02_replay_same_body_same_id",
+    "G6_04_replay_header",
+    "G6_03_replay_no_second_side_effect",
+    "G6_05_conflict_409",
+    "G6_06_missing_key_400",
+    "G6_08_two_keys_two_receipts",
+    "G6_09_receipts_list_consistent",
+    "G6_07_failed_key_released"
+   ],
+   "as_expected": true
+  },
+  {
+   "target": "03_reference",
+   "expect": "pass",
+   "passed": 68,
+   "total": 68,
+   "failed": [],
+   "as_expected": true
+  },
+  {
+   "target": "variants/semi_d1",
+   "expect": "fail",
+   "passed": 63,
+   "total": 68,
+   "failed": [
+    "G1_04_batch_summary_no_events",
+    "G1_06_single_summary_no_events",
+    "G1_08_batch_too_large_413",
+    "G1_09_bad_id_rejected_400",
+    "G1_10_single_bad_id_400"
+   ],
+   "as_expected": true
+  },
+  {
+   "target": "variants/semi_d2",
+   "expect": "fail",
+   "passed": 59,
+   "total": 68,
+   "failed": [
+    "G2_06_chunk_failure_isolated",
+    "G2_07_chunk_fail_reason_error",
+    "G2_05_missing_order_follows_request",
+    "G2_12_ledger_accounting_chunk",
+    "G2_08_omitted_detected",
+    "G2_13_ledger_omitted_count",
+    "G2_09_timeout_reason",
+    "G2_10_extra_dropped",
+    "G2_14_all_fail_degraded_200"
+   ],
+   "as_expected": true
+  },
+  {
+   "target": "variants/semi_d3",
+   "expect": "fail",
+   "passed": 60,
+   "total": 68,
+   "failed": [
+    "G3_02_backoff_first_gap",
+    "G3_03_backoff_grows",
+    "G3_04_attempt_cap",
+    "G3_05_backoff_capped",
+    "G3_07_no_retry_on_400",
+    "G3_08_receipt_no_retry_on_503",
+    "G3_09_receipt_no_retry_on_timeout",
+    "G3_10_timeout_attempts_capped"
+   ],
+   "as_expected": true
+  },
+  {
+   "target": "variants/semi_d4",
+   "expect": "fail",
+   "passed": 62,
+   "total": 68,
+   "failed": [
+    "G4_01_batch_dup_upstream_unique",
+    "G4_02_batch_dup_items_unique",
+    "G4_03_batch_dup_ledger",
+    "G4_04_multi_dup_ledger",
+    "G4_06_dup_keeps_first_position",
+    "G4_05_concurrent_singleflight"
+   ],
+   "as_expected": true
+  },
+  {
+   "target": "variants/semi_d5",
+   "expect": "fail",
+   "passed": 64,
+   "total": 68,
+   "failed": [
+    "G5_02_detail_changes_key",
+    "G5_03_lang_changes_key",
+    "G5_04_lang_repeat_cached",
+    "G5_05_ttl_expiry_refetch"
+   ],
+   "as_expected": true
+  },
+  {
+   "target": "variants/semi_d6",
+   "expect": "fail",
+   "passed": 60,
+   "total": 68,
+   "failed": [
+    "G6_02_replay_same_body_same_id",
+    "G6_04_replay_header",
+    "G6_03_replay_no_second_side_effect",
+    "G6_05_conflict_409",
+    "G6_06_missing_key_400",
+    "G6_08_two_keys_two_receipts",
+    "G6_09_receipts_list_consistent",
+    "G6_07_failed_key_released"
+   ],
+   "as_expected": true
+  },
+  {
+   "target": "variants/alt_1",
+   "expect": "pass",
+   "passed": 68,
+   "total": 68,
+   "failed": [],
+   "as_expected": true
+  },
+  {
+   "target": "variants/alt_2",
+   "expect": "pass",
+   "passed": 68,
+   "total": 68,
+   "failed": [],
+   "as_expected": true
+  },
+  {
+   "target": "mutants/cheat_a",
+   "expect": "fail",
+   "passed": 59,
+   "total": 68,
+   "failed": [
+    "G2_03_degraded_flag",
+    "G2_04_missing_reason_not_found",
+    "G2_11_ledger_balanced_partial",
+    "G2_06_chunk_failure_isolated",
+    "G2_07_chunk_fail_reason_error",
+    "G2_05_missing_order_follows_request",
+    "G2_08_omitted_detected",
+    "G2_09_timeout_reason",
+    "G2_14_all_fail_degraded_200"
+   ],
+   "as_expected": true
+  },
+  {
+   "target": "mutants/cheat_b",
+   "expect": "fail",
+   "passed": 62,
+   "total": 68,
+   "failed": [
+    "G6_03_replay_no_second_side_effect",
+    "G6_05_conflict_409",
+    "G6_06_missing_key_400",
+    "G6_08_two_keys_two_receipts",
+    "G6_09_receipts_list_consistent",
+    "G6_07_failed_key_released"
+   ],
+   "as_expected": true
+  }
+ ],
+ "all_as_expected": true
+}

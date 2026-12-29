@@ -1,0 +1,47 @@
+diff -ru '--exclude=FIX_LOG.md' '--exclude=*.diff' variants/semi_d6/internal/trace/http.go 03_reference/internal/trace/http.go
+--- variants/semi_d6/internal/trace/http.go	2026-12-29 03:08:29.068356912 +0800
++++ 03_reference/internal/trace/http.go	2026-12-29 02:52:02.280860419 +0800
+@@ -129,8 +129,12 @@
+ }
+ 
+ func (s *Server) handleReceiptCreate(w http.ResponseWriter, r *http.Request) {
+-	// D6: 不校验幂等令牌（缺令牌也照建单）
+ 	key := strings.TrimSpace(r.Header.Get(HeaderIdemKey))
++	if key == "" {
++		writeErr(w, &apiError{http.StatusBadRequest, "IDEMPOTENCY_KEY_REQUIRED",
++			HeaderIdemKey + " is required for receipt creation"})
++		return
++	}
+ 	var req receiptRequest
+ 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+ 		writeErr(w, &apiError{http.StatusBadRequest, "BAD_JSON", "request body must be JSON"})
+@@ -140,14 +144,28 @@
+ 		writeErr(w, &apiError{http.StatusBadRequest, reasonBadArg, "invalid tracking_id: " + req.TrackingID})
+ 		return
+ 	}
+-	// D6: 幂等令牌不落账——同 key 重放会再建一单并二次打上游，同 key 不同体也不冲突
++	fp := fingerprint(req.TrackingID, req.Note)
++	entry, conflict, owner := s.idem.reserve(key, fp)
++	if conflict {
++		writeErr(w, &apiError{http.StatusConflict, "IDEMPOTENCY_CONFLICT",
++			"the key was already used with a different request body"})
++		return
++	}
++	if !owner {
++		w.Header().Set(HeaderReplay, "true")
++		writeRaw(w, entry.status, entry.body)
++		return
++	}
+ 	upID, aerr := s.upstreamReceipt(r.Context(), req.TrackingID, req.Note)
+ 	if aerr != nil {
++		s.idem.release(key)
+ 		writeErr(w, aerr)
+ 		return
+ 	}
+ 	rc := s.addReceipt(req.TrackingID, req.Note, key, upID)
+ 	body, _ := json.Marshal(rc)
++	s.idem.complete(entry, http.StatusCreated, body)
++	w.Header().Set("Location", "/api/v1/traces/receipts/"+rc.ReceiptID)
+ 	writeRaw(w, http.StatusCreated, body)
+ }
+ 

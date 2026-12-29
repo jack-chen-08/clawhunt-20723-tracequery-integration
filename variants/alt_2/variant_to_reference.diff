@@ -1,0 +1,272 @@
+diff -ru '--exclude=FIX_LOG.md' '--exclude=*.diff' variants/alt_2/internal/trace/idem.go 03_reference/internal/trace/idem.go
+--- variants/alt_2/internal/trace/idem.go	2026-12-29 02:58:04.994937153 +0800
++++ 03_reference/internal/trace/idem.go	2026-12-29 02:51:37.220993378 +0800
+@@ -6,49 +6,50 @@
+ 	"sync"
+ )
+ 
+-// alt_2：在途合并改成「一个记录表 + 显式引用计数」，令牌落账改成有序切片线性查。
+-// 行为与参考解相同，只是内部数据结构不同。
++// flightGroup 合并同一 key 的在途查询：N 个并发相同请求只打一次上游。
+ type flightGroup struct {
+-	mu   sync.Mutex
+-	call map[string]*flightCall
++	mu sync.Mutex
++	m  map[string]*flightCall
+ }
+ 
+ type flightCall struct {
+-	done chan struct{}
++	wg   sync.WaitGroup
+ 	body []byte
+ 	err  *apiError
+ }
+ 
+ func newFlightGroup() *flightGroup {
+-	return &flightGroup{call: map[string]*flightCall{}}
++	return &flightGroup{m: map[string]*flightCall{}}
+ }
+ 
+ func (g *flightGroup) Do(key string, fn func() ([]byte, *apiError)) ([]byte, *apiError) {
+ 	g.mu.Lock()
+-	if c, ok := g.call[key]; ok {
++	if c, ok := g.m[key]; ok {
+ 		g.mu.Unlock()
+-		<-c.done
++		c.wg.Wait()
+ 		return c.body, c.err
+ 	}
+-	c := &flightCall{done: make(chan struct{})}
+-	g.call[key] = c
++	c := &flightCall{}
++	c.wg.Add(1)
++	g.m[key] = c
+ 	g.mu.Unlock()
+ 
+ 	c.body, c.err = fn()
+ 
+ 	g.mu.Lock()
+-	delete(g.call, key)
++	delete(g.m, key)
+ 	g.mu.Unlock()
+-	close(c.done)
++	c.wg.Done()
+ 	return c.body, c.err
+ }
+ 
+-// fingerprint 取「单号 + 备注」的 SHA-256，作为同 key 下的请求体指纹。
++// fingerprint 是幂等令牌的请求体指纹：同 key 不同指纹即冲突。
+ func fingerprint(trackingID, note string) string {
+-	sum := sha256.Sum256([]byte(trackingID + "|" + note))
+-	return hex.EncodeToString(sum[:])
++	h := sha256.Sum256([]byte(trackingID + "|" + note))
++	return hex.EncodeToString(h[:])
+ }
+ 
++// idemEntry 是一枚幂等令牌的落账。
+ type idemEntry struct {
+ 	fp     string
+ 	status int
+@@ -57,41 +58,20 @@
+ 	wait   chan struct{}
+ }
+ 
+-// idemStore 用有序切片保存 key -> 首次结果，重放方等首次完成后读同一份字节。
++// idemStore 记录「key -> 首次结果」。owner=true 的调用负责执行副作用并 complete；
++// 重放方（owner=false）等待首次完成后拿到逐字节相同的响应体。
+ type idemStore struct {
+-	mu   sync.Mutex
+-	keys []string
+-	ents map[string]*idemEntry
++	mu sync.Mutex
++	m  map[string]*idemEntry
+ }
+ 
+ func newIdemStore() *idemStore {
+-	return &idemStore{ents: map[string]*idemEntry{}}
+-}
+-
+-func (s *idemStore) lookupLocked(key string) *idemEntry {
+-	for _, k := range s.keys {
+-		if k == key {
+-			return s.ents[key]
+-		}
+-	}
+-	return nil
+-}
+-
+-func (s *idemStore) dropLocked(key string) *idemEntry {
+-	for i, k := range s.keys {
+-		if k == key {
+-			s.keys = append(s.keys[:i], s.keys[i+1:]...)
+-			e := s.ents[key]
+-			delete(s.ents, key)
+-			return e
+-		}
+-	}
+-	return nil
++	return &idemStore{m: map[string]*idemEntry{}}
+ }
+ 
+ func (s *idemStore) reserve(key, fp string) (entry *idemEntry, conflict bool, owner bool) {
+ 	s.mu.Lock()
+-	if cur := s.lookupLocked(key); cur != nil {
++	if cur, ok := s.m[key]; ok {
+ 		if cur.fp != fp {
+ 			s.mu.Unlock()
+ 			return nil, true, false
+@@ -101,23 +81,25 @@
+ 		return cur, false, false
+ 	}
+ 	e := &idemEntry{fp: fp, wait: make(chan struct{})}
+-	s.ents[key] = e
+-	s.keys = append(s.keys, key)
++	s.m[key] = e
+ 	s.mu.Unlock()
+ 	return e, false, true
+ }
+ 
+ func (s *idemStore) complete(e *idemEntry, status int, body []byte) {
+-	cp := append([]byte(nil), body...)
++	cp := make([]byte, len(body))
++	copy(cp, body)
+ 	s.mu.Lock()
+ 	e.status, e.body, e.done = status, cp, true
+ 	s.mu.Unlock()
+ 	close(e.wait)
+ }
+ 
++// release 在首次调用失败时撤掉占位：上游没记账，令牌不该把后续重试锁死。
+ func (s *idemStore) release(key string) {
+ 	s.mu.Lock()
+-	if e := s.dropLocked(key); e != nil {
++	if e, ok := s.m[key]; ok {
++		delete(s.m, key)
+ 		close(e.wait)
+ 	}
+ 	s.mu.Unlock()
+diff -ru '--exclude=FIX_LOG.md' '--exclude=*.diff' variants/alt_2/internal/trace/upstream.go 03_reference/internal/trace/upstream.go
+--- variants/alt_2/internal/trace/upstream.go	2026-12-29 02:58:55.402670359 +0800
++++ 03_reference/internal/trace/upstream.go	2026-12-29 02:50:57.557203759 +0800
+@@ -12,9 +12,17 @@
+ 	"time"
+ )
+ 
+-// alt_2：把重试拆成「attemptLoop + 分类裁决」两个函数，退避用递增变量算；
+-// 语义与参考解一致：读操作 5xx/网络/超时按指数退避重试且次数封顶，4xx 不重试，
+-// 写操作（回执）只尝试一次。
++func backoffDelay(p RetryPolicy, attempt int) time.Duration {
++	d := p.Base
++	for i := 1; i < attempt; i++ {
++		d *= 2
++	}
++	if p.Max > 0 && d > p.Max {
++		d = p.Max
++	}
++	return d
++}
++
+ func isTimeout(err error) bool {
+ 	if err == nil {
+ 		return false
+@@ -31,69 +39,55 @@
+ 	status int
+ }
+ 
++// doWithRetry 执行一次上游调用。
++//
++// retryable=true 的读操作：5xx / 网络错误 / 超时按指数退避重试，次数以 Retry.Attempts 封顶；
++// 4xx 立刻返回、不重试。retryable=false 的写操作（回执登记）：只尝试一次，
++// 即便 5xx 或超时也不重放——上游没有幂等令牌可用，重放会造成二次副作用。
+ func (s *Server) doWithRetry(ctx context.Context, retryable bool, build func() (*http.Request, error)) (*callOutcome, *apiError) {
+-	budget := s.cfg.Retry.Attempts
++	attempts := s.cfg.Retry.Attempts
+ 	if !retryable {
+-		budget = 1
++		attempts = 1
+ 	}
+-	if budget < 1 {
+-		budget = 1
++	if attempts < 1 {
++		attempts = 1
+ 	}
+-	return s.attemptLoop(ctx, budget, build)
+-}
+-
+-func (s *Server) attemptLoop(ctx context.Context, budget int, build func() (*http.Request, error)) (*callOutcome, *apiError) {
+ 	client := &http.Client{Timeout: s.cfg.Timeout}
+-	delay := s.cfg.Retry.Base
+-	if delay <= 0 {
+-		delay = 10 * time.Millisecond
+-	}
+ 	var last *apiError
+-	for attempt := 1; attempt <= budget; attempt++ {
++	for i := 1; i <= attempts; i++ {
+ 		req, err := build()
+ 		if err != nil {
+ 			return nil, &apiError{http.StatusInternalServerError, "BAD_UPSTREAM_REQUEST", err.Error()}
+ 		}
+ 		resp, err := client.Do(req.WithContext(ctx))
+-		switch {
+-		case err == nil && resp.StatusCode >= 200 && resp.StatusCode < 300:
++		if err == nil {
+ 			body, _ := io.ReadAll(resp.Body)
+ 			resp.Body.Close()
+-			return &callOutcome{body: body, status: resp.StatusCode}, nil
+-		case err == nil && resp.StatusCode == http.StatusNotFound:
+-			resp.Body.Close()
+-			return nil, &apiError{http.StatusNotFound, ReasonNotFound, "upstream says the shipment does not exist"}
+-		case err == nil && resp.StatusCode >= 400 && resp.StatusCode < 500:
+-			resp.Body.Close()
+-			return nil, &apiError{resp.StatusCode, "UPSTREAM_REJECTED",
+-				fmt.Sprintf("upstream status %d", resp.StatusCode)}
+-		case err == nil:
+-			io.Copy(io.Discard, resp.Body)
+-			resp.Body.Close()
++			switch {
++			case resp.StatusCode >= 200 && resp.StatusCode < 300:
++				return &callOutcome{body: body, status: resp.StatusCode}, nil
++			case resp.StatusCode == http.StatusNotFound:
++				return nil, &apiError{http.StatusNotFound, ReasonNotFound, "upstream says the shipment does not exist"}
++			case resp.StatusCode >= 400 && resp.StatusCode < 500:
++				return nil, &apiError{resp.StatusCode, "UPSTREAM_REJECTED",
++					fmt.Sprintf("upstream status %d", resp.StatusCode)}
++			}
+ 			last = &apiError{http.StatusBadGateway, "UPSTREAM_UNAVAILABLE",
+-				fmt.Sprintf("upstream status %d after %d attempt(s)", resp.StatusCode, budget)}
+-		case isTimeout(err):
++				fmt.Sprintf("upstream status %d after %d attempt(s)", resp.StatusCode, attempts)}
++		} else if isTimeout(err) {
+ 			last = &apiError{http.StatusGatewayTimeout, ReasonTimeout,
+-				fmt.Sprintf("upstream timeout after %d attempt(s)", budget)}
+-		default:
++				fmt.Sprintf("upstream timeout after %d attempt(s)", attempts)}
++		} else {
+ 			last = &apiError{http.StatusBadGateway, "UPSTREAM_UNAVAILABLE",
+-				fmt.Sprintf("upstream error after %d attempt(s): %v", budget, err)}
+-		}
+-		if attempt == budget {
+-			break
+-		}
+-		timer := time.NewTimer(delay)
+-		select {
+-		case <-ctx.Done():
+-			timer.Stop()
+-			return nil, last
+-		case <-timer.C:
++				fmt.Sprintf("upstream error after %d attempt(s): %v", attempts, err)}
+ 		}
+-		next := delay * 2
+-		if s.cfg.Retry.Max > 0 && next > s.cfg.Retry.Max {
+-			next = s.cfg.Retry.Max
++		if i < attempts {
++			select {
++			case <-ctx.Done():
++				return nil, last
++			case <-time.After(backoffDelay(s.cfg.Retry, i)):
++			}
+ 		}
+-		delay = next
+ 	}
+ 	return nil, last
+ }

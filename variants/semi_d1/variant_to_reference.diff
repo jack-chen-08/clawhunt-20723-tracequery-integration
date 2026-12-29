@@ -1,0 +1,63 @@
+diff -ru '--exclude=FIX_LOG.md' '--exclude=*.diff' variants/semi_d1/internal/trace/batch.go 03_reference/internal/trace/batch.go
+--- variants/semi_d1/internal/trace/batch.go	2026-12-29 03:08:28.240173904 +0800
++++ 03_reference/internal/trace/batch.go	2026-12-29 02:50:57.557203759 +0800
+@@ -169,8 +169,11 @@
+ 		writeErr(w, &apiError{http.StatusBadRequest, "EMPTY_BATCH", "tracking_ids must not be empty"})
+ 		return
+ 	}
+-	// D1: 批量上限不执行，多大的批都往下发
+-	_ = s.cfg.MaxBatch
++	if len(req.TrackingIDs) > s.cfg.MaxBatch {
++		writeErr(w, &apiError{http.StatusRequestEntityTooLarge, "BATCH_TOO_LARGE",
++			"at most 20 ids per batch"})
++		return
++	}
+ 	detail, aerr := normalizeDetail(req.Detail)
+ 	if aerr != nil {
+ 		writeErr(w, aerr)
+@@ -181,11 +184,14 @@
+ 		writeErr(w, aerr)
+ 		return
+ 	}
+-	// D1: 非法 tracking_id 不校验，原样透传给上游
++	for _, id := range req.TrackingIDs {
++		if !validTrackingID(id) {
++			writeErr(w, &apiError{http.StatusBadRequest, "BAD_ARG", "invalid tracking_id: " + id})
++			return
++		}
++	}
+ 	unique, dups := normalizeIDs(req.TrackingIDs)
+-	// D1: detail 不透传给上游（恒发 full）
+-	_ = detail
+-	res, aerr := s.fetchBatch(r.Context(), unique, DetailFull, lang)
++	res, aerr := s.fetchBatch(r.Context(), unique, detail, lang)
+ 	if aerr != nil {
+ 		writeErr(w, aerr)
+ 		return
+diff -ru '--exclude=FIX_LOG.md' '--exclude=*.diff' variants/semi_d1/internal/trace/http.go 03_reference/internal/trace/http.go
+--- variants/semi_d1/internal/trace/http.go	2026-12-29 03:08:28.240566802 +0800
++++ 03_reference/internal/trace/http.go	2026-12-29 02:52:02.280860419 +0800
+@@ -84,7 +84,10 @@
+ 
+ // handleSingle 单查：cache 先看，未命中走 singleflight 合并，只有成功响应才入缓存。
+ func (s *Server) handleSingle(w http.ResponseWriter, r *http.Request, id string) {
+-	// D1: 非法 tracking_id 不校验
++	if !validTrackingID(id) {
++		writeErr(w, &apiError{http.StatusBadRequest, reasonBadArg, "invalid tracking_id: " + id})
++		return
++	}
+ 	detail, aerr := normalizeDetail(r.URL.Query().Get("detail"))
+ 	if aerr != nil {
+ 		writeErr(w, aerr)
+diff -ru '--exclude=FIX_LOG.md' '--exclude=*.diff' variants/semi_d1/internal/trace/upstream.go 03_reference/internal/trace/upstream.go
+--- variants/semi_d1/internal/trace/upstream.go	2026-12-29 03:08:28.240713201 +0800
++++ 03_reference/internal/trace/upstream.go	2026-12-29 02:50:57.557203759 +0800
+@@ -128,8 +128,6 @@
+ 
+ // upstreamSingle 是幂等读（单查），可重试。
+ func (s *Server) upstreamSingle(ctx context.Context, id, detail, lang string) ([]byte, *apiError) {
+-	// D1: 单查也不把 detail 透传给上游（恒发 full）
+-	detail = DetailFull
+ 	target := fmt.Sprintf("%s/trajectory/%s?detail=%s&lang=%s",
+ 		s.cfg.Upstream, url.PathEscape(id), url.QueryEscape(detail), url.QueryEscape(lang))
+ 	out, aerr := s.doWithRetry(ctx, true, func() (*http.Request, error) {

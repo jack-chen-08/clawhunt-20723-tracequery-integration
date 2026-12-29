@@ -1,0 +1,270 @@
+diff -ru '--exclude=FIX_LOG.md' '--exclude=*.diff' 02_starter/internal/trace/batch.go 03_reference/internal/trace/batch.go
+--- 02_starter/internal/trace/batch.go	2026-12-29 03:08:27.802782224 +0800
++++ 03_reference/internal/trace/batch.go	2026-12-29 02:50:57.557203759 +0800
+@@ -19,11 +19,23 @@
+ 
+ // normalizeIDs 去重（保留首次出现顺序）并列出重复出现的 id（按首次重复顺序，各列一次）。
+ func normalizeIDs(ids []string) (unique []string, dups []string) {
+-	// D4: 批内重复 id 不去重，原样透传给上游
++	seen := map[string]bool{}
++	dupSeen := map[string]bool{}
++	for _, id := range ids {
++		if seen[id] {
++			if !dupSeen[id] {
++				dups = append(dups, id)
++				dupSeen[id] = true
++			}
++			continue
++		}
++		seen[id] = true
++		unique = append(unique, id)
++	}
+ 	if dups == nil {
+ 		dups = []string{}
+ 	}
+-	return append([]string(nil), ids...), dups
++	return unique, dups
+ }
+ 
+ // fetchBatch 把 unique id 按 ChunkSize 分块调上游。块级失败只终止本块，
+@@ -38,16 +50,24 @@
+ 	for _, id := range ids {
+ 		want[id] = true
+ 	}
+-	// D2: 不分块，全部 id 一次直发上游；上游一失败就整体报错（不降级）
+-	chunk := ids
+-	resp, aerr := s.upstreamBatch(ctx, chunk, detail, lang)
+-	if aerr != nil {
+-		if aerr.Code == ReasonTimeout {
+-			return res, &apiError{http.StatusGatewayTimeout, ReasonTimeout, "upstream batch timed out"}
++	for start := 0; start < len(ids); start += s.cfg.ChunkSize {
++		end := start + s.cfg.ChunkSize
++		if end > len(ids) {
++			end = len(ids)
++		}
++		chunk := ids[start:end]
++		resp, aerr := s.upstreamBatch(ctx, chunk, detail, lang)
++		if aerr != nil {
++			res.failedChunks++
++			reason := ReasonUpstream
++			if aerr.Code == ReasonTimeout {
++				reason = ReasonTimeout
++			}
++			for _, id := range chunk {
++				res.failed[id] = reason
++			}
++			continue
+ 		}
+-		return res, &apiError{http.StatusBadGateway, "UPSTREAM_UNAVAILABLE", "upstream batch failed"}
+-	}
+-	{
+ 		for _, it := range resp.Items {
+ 			res.upstreamItems++
+ 			if !want[it.TrackingID] {
+@@ -110,12 +130,7 @@
+ 			resp.Items = append(resp.Items, it)
+ 			continue
+ 		}
+-		reason := missingReason(res, id)
+-		if reason == ReasonOmitted {
+-			// D2: 上游静默省略的 id 直接丢弃，不记缺失项
+-			continue
+-		}
+-		resp.Missing = append(resp.Missing, Missing{TrackingID: id, Reason: reason})
++		resp.Missing = append(resp.Missing, Missing{TrackingID: id, Reason: missingReason(res, id)})
+ 	}
+ 	resp.Degraded = len(resp.Missing) > 0
+ 	if resp.Degraded {
+@@ -127,14 +142,13 @@
+ 		DuplicateExtra:   len(reqIDs) - len(unique),
+ 		UpstreamItems:    res.upstreamItems,
+ 		UpstreamRejected: len(res.rejected),
+-		UpstreamOmitted:  0, // D2: 不记上游静默省略的差异
++		UpstreamOmitted:  len(res.omitted),
+ 		ChunkFailedIDs:   len(res.failed),
+ 		Returned:         len(resp.Items),
+ 		Missing:          len(resp.Missing),
+-		ExtraDropped:     0, // D2: 上游多给的项不计数
++		ExtraDropped:     len(res.extra),
+ 	}
+-	// D2: 对账恒成立（假对账）
+-	rec.Balanced = true
++	rec.Balanced = rec.Requested == rec.Returned+rec.Missing+rec.DuplicateExtra
+ 	resp.Reconciliation = rec
+ 	return resp
+ }
+@@ -155,8 +169,11 @@
+ 		writeErr(w, &apiError{http.StatusBadRequest, "EMPTY_BATCH", "tracking_ids must not be empty"})
+ 		return
+ 	}
+-	// D1: 批量上限不执行，多大的批都往下发
+-	_ = s.cfg.MaxBatch
++	if len(req.TrackingIDs) > s.cfg.MaxBatch {
++		writeErr(w, &apiError{http.StatusRequestEntityTooLarge, "BATCH_TOO_LARGE",
++			"at most 20 ids per batch"})
++		return
++	}
+ 	detail, aerr := normalizeDetail(req.Detail)
+ 	if aerr != nil {
+ 		writeErr(w, aerr)
+@@ -167,11 +184,14 @@
+ 		writeErr(w, aerr)
+ 		return
+ 	}
+-	// D1: 非法 tracking_id 不校验，原样透传给上游
++	for _, id := range req.TrackingIDs {
++		if !validTrackingID(id) {
++			writeErr(w, &apiError{http.StatusBadRequest, "BAD_ARG", "invalid tracking_id: " + id})
++			return
++		}
++	}
+ 	unique, dups := normalizeIDs(req.TrackingIDs)
+-	// D1: detail 不透传给上游（恒发 full）
+-	_ = detail
+-	res, aerr := s.fetchBatch(r.Context(), unique, DetailFull, lang)
++	res, aerr := s.fetchBatch(r.Context(), unique, detail, lang)
+ 	if aerr != nil {
+ 		writeErr(w, aerr)
+ 		return
+diff -ru '--exclude=FIX_LOG.md' '--exclude=*.diff' 02_starter/internal/trace/http.go 03_reference/internal/trace/http.go
+--- 02_starter/internal/trace/http.go	2026-12-29 03:08:28.046343332 +0800
++++ 03_reference/internal/trace/http.go	2026-12-29 02:52:02.280860419 +0800
+@@ -84,7 +84,10 @@
+ 
+ // handleSingle 单查：cache 先看，未命中走 singleflight 合并，只有成功响应才入缓存。
+ func (s *Server) handleSingle(w http.ResponseWriter, r *http.Request, id string) {
+-	// D1: 非法 tracking_id 不校验
++	if !validTrackingID(id) {
++		writeErr(w, &apiError{http.StatusBadRequest, reasonBadArg, "invalid tracking_id: " + id})
++		return
++	}
+ 	detail, aerr := normalizeDetail(r.URL.Query().Get("detail"))
+ 	if aerr != nil {
+ 		writeErr(w, aerr)
+@@ -95,15 +98,13 @@
+ 		writeErr(w, aerr)
+ 		return
+ 	}
+-	// D5: 缓存键只用 tracking_id，detail/lang 不进键（换参数仍回旧响应）
+-	key := id
++	key := id + "|" + detail + "|" + lang
+ 	if b, ok := s.cache.get(key); ok {
+ 		w.Header().Set(HeaderCache, "hit")
+ 		writeRaw(w, http.StatusOK, b)
+ 		return
+ 	}
+-	// D4: 不做在途合并，每个相同请求各自打一次上游
+-	b, aerr := func() ([]byte, *apiError) {
++	b, aerr := s.flights.Do(key, func() ([]byte, *apiError) {
+ 		if cached, ok := s.cache.get(key); ok {
+ 			return cached, nil
+ 		}
+@@ -113,7 +114,7 @@
+ 		}
+ 		s.cache.put(key, body, s.cfg.CacheTTL)
+ 		return body, nil
+-	}()
++	})
+ 	if aerr != nil {
+ 		writeErr(w, aerr)
+ 		return
+@@ -128,8 +129,12 @@
+ }
+ 
+ func (s *Server) handleReceiptCreate(w http.ResponseWriter, r *http.Request) {
+-	// D6: 不校验幂等令牌（缺令牌也照建单）
+ 	key := strings.TrimSpace(r.Header.Get(HeaderIdemKey))
++	if key == "" {
++		writeErr(w, &apiError{http.StatusBadRequest, "IDEMPOTENCY_KEY_REQUIRED",
++			HeaderIdemKey + " is required for receipt creation"})
++		return
++	}
+ 	var req receiptRequest
+ 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+ 		writeErr(w, &apiError{http.StatusBadRequest, "BAD_JSON", "request body must be JSON"})
+@@ -139,14 +144,28 @@
+ 		writeErr(w, &apiError{http.StatusBadRequest, reasonBadArg, "invalid tracking_id: " + req.TrackingID})
+ 		return
+ 	}
+-	// D6: 幂等令牌不落账——同 key 重放会再建一单并二次打上游，同 key 不同体也不冲突
++	fp := fingerprint(req.TrackingID, req.Note)
++	entry, conflict, owner := s.idem.reserve(key, fp)
++	if conflict {
++		writeErr(w, &apiError{http.StatusConflict, "IDEMPOTENCY_CONFLICT",
++			"the key was already used with a different request body"})
++		return
++	}
++	if !owner {
++		w.Header().Set(HeaderReplay, "true")
++		writeRaw(w, entry.status, entry.body)
++		return
++	}
+ 	upID, aerr := s.upstreamReceipt(r.Context(), req.TrackingID, req.Note)
+ 	if aerr != nil {
++		s.idem.release(key)
+ 		writeErr(w, aerr)
+ 		return
+ 	}
+ 	rc := s.addReceipt(req.TrackingID, req.Note, key, upID)
+ 	body, _ := json.Marshal(rc)
++	s.idem.complete(entry, http.StatusCreated, body)
++	w.Header().Set("Location", "/api/v1/traces/receipts/"+rc.ReceiptID)
+ 	writeRaw(w, http.StatusCreated, body)
+ }
+ 
+diff -ru '--exclude=FIX_LOG.md' '--exclude=*.diff' 02_starter/internal/trace/upstream.go 03_reference/internal/trace/upstream.go
+--- 02_starter/internal/trace/upstream.go	2026-12-29 03:08:27.802535725 +0800
++++ 03_reference/internal/trace/upstream.go	2026-12-29 02:50:57.557203759 +0800
+@@ -45,9 +45,13 @@
+ // 4xx 立刻返回、不重试。retryable=false 的写操作（回执登记）：只尝试一次，
+ // 即便 5xx 或超时也不重放——上游没有幂等令牌可用，重放会造成二次副作用。
+ func (s *Server) doWithRetry(ctx context.Context, retryable bool, build func() (*http.Request, error)) (*callOutcome, *apiError) {
+-	// D3: 忽略 RetryPolicy 的次数封顶，也不区分「写操作只许一次」，固定重试 8 次
+-	attempts := 8
+-	_ = retryable
++	attempts := s.cfg.Retry.Attempts
++	if !retryable {
++		attempts = 1
++	}
++	if attempts < 1 {
++		attempts = 1
++	}
+ 	client := &http.Client{Timeout: s.cfg.Timeout}
+ 	var last *apiError
+ 	for i := 1; i <= attempts; i++ {
+@@ -64,8 +68,10 @@
+ 				return &callOutcome{body: body, status: resp.StatusCode}, nil
+ 			case resp.StatusCode == http.StatusNotFound:
+ 				return nil, &apiError{http.StatusNotFound, ReasonNotFound, "upstream says the shipment does not exist"}
++			case resp.StatusCode >= 400 && resp.StatusCode < 500:
++				return nil, &apiError{resp.StatusCode, "UPSTREAM_REJECTED",
++					fmt.Sprintf("upstream status %d", resp.StatusCode)}
+ 			}
+-			// D3: 4xx 也当作可重试错误，继续重试
+ 			last = &apiError{http.StatusBadGateway, "UPSTREAM_UNAVAILABLE",
+ 				fmt.Sprintf("upstream status %d after %d attempt(s)", resp.StatusCode, attempts)}
+ 		} else if isTimeout(err) {
+@@ -75,7 +81,13 @@
+ 			last = &apiError{http.StatusBadGateway, "UPSTREAM_UNAVAILABLE",
+ 				fmt.Sprintf("upstream error after %d attempt(s): %v", attempts, err)}
+ 		}
+-		// D3: 零间隔重试（无指数退避）
++		if i < attempts {
++			select {
++			case <-ctx.Done():
++				return nil, last
++			case <-time.After(backoffDelay(s.cfg.Retry, i)):
++			}
++		}
+ 	}
+ 	return nil, last
+ }
+@@ -116,8 +128,6 @@
+ 
+ // upstreamSingle 是幂等读（单查），可重试。
+ func (s *Server) upstreamSingle(ctx context.Context, id, detail, lang string) ([]byte, *apiError) {
+-	// D1: 单查也不把 detail 透传给上游（恒发 full）
+-	detail = DetailFull
+ 	target := fmt.Sprintf("%s/trajectory/%s?detail=%s&lang=%s",
+ 		s.cfg.Upstream, url.PathEscape(id), url.QueryEscape(detail), url.QueryEscape(lang))
+ 	out, aerr := s.doWithRetry(ctx, true, func() (*http.Request, error) {

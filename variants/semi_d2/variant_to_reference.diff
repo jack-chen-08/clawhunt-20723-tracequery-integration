@@ -1,0 +1,69 @@
+diff -ru '--exclude=FIX_LOG.md' '--exclude=*.diff' variants/semi_d2/internal/trace/batch.go 03_reference/internal/trace/batch.go
+--- variants/semi_d2/internal/trace/batch.go	2026-12-29 03:08:28.475225957 +0800
++++ 03_reference/internal/trace/batch.go	2026-12-29 02:50:57.557203759 +0800
+@@ -50,16 +50,24 @@
+ 	for _, id := range ids {
+ 		want[id] = true
+ 	}
+-	// D2: 不分块，全部 id 一次直发上游；上游一失败就整体报错（不降级）
+-	chunk := ids
+-	resp, aerr := s.upstreamBatch(ctx, chunk, detail, lang)
+-	if aerr != nil {
+-		if aerr.Code == ReasonTimeout {
+-			return res, &apiError{http.StatusGatewayTimeout, ReasonTimeout, "upstream batch timed out"}
++	for start := 0; start < len(ids); start += s.cfg.ChunkSize {
++		end := start + s.cfg.ChunkSize
++		if end > len(ids) {
++			end = len(ids)
++		}
++		chunk := ids[start:end]
++		resp, aerr := s.upstreamBatch(ctx, chunk, detail, lang)
++		if aerr != nil {
++			res.failedChunks++
++			reason := ReasonUpstream
++			if aerr.Code == ReasonTimeout {
++				reason = ReasonTimeout
++			}
++			for _, id := range chunk {
++				res.failed[id] = reason
++			}
++			continue
+ 		}
+-		return res, &apiError{http.StatusBadGateway, "UPSTREAM_UNAVAILABLE", "upstream batch failed"}
+-	}
+-	{
+ 		for _, it := range resp.Items {
+ 			res.upstreamItems++
+ 			if !want[it.TrackingID] {
+@@ -122,12 +130,7 @@
+ 			resp.Items = append(resp.Items, it)
+ 			continue
+ 		}
+-		reason := missingReason(res, id)
+-		if reason == ReasonOmitted {
+-			// D2: 上游静默省略的 id 直接丢弃，不记缺失项
+-			continue
+-		}
+-		resp.Missing = append(resp.Missing, Missing{TrackingID: id, Reason: reason})
++		resp.Missing = append(resp.Missing, Missing{TrackingID: id, Reason: missingReason(res, id)})
+ 	}
+ 	resp.Degraded = len(resp.Missing) > 0
+ 	if resp.Degraded {
+@@ -139,14 +142,13 @@
+ 		DuplicateExtra:   len(reqIDs) - len(unique),
+ 		UpstreamItems:    res.upstreamItems,
+ 		UpstreamRejected: len(res.rejected),
+-		UpstreamOmitted:  0, // D2: 不记上游静默省略的差异
++		UpstreamOmitted:  len(res.omitted),
+ 		ChunkFailedIDs:   len(res.failed),
+ 		Returned:         len(resp.Items),
+ 		Missing:          len(resp.Missing),
+-		ExtraDropped:     0, // D2: 上游多给的项不计数
++		ExtraDropped:     len(res.extra),
+ 	}
+-	// D2: 对账恒成立（假对账）
+-	rec.Balanced = true
++	rec.Balanced = rec.Requested == rec.Returned+rec.Missing+rec.DuplicateExtra
+ 	resp.Reconciliation = rec
+ 	return resp
+ }

@@ -1,0 +1,13 @@
+diff -ru '--exclude=FIX_LOG.md' '--exclude=*.diff' variants/semi_d5/internal/trace/http.go 03_reference/internal/trace/http.go
+--- variants/semi_d5/internal/trace/http.go	2026-12-29 03:08:28.640651780 +0800
++++ 03_reference/internal/trace/http.go	2026-12-29 02:52:02.280860419 +0800
+@@ -98,8 +98,7 @@
+ 		writeErr(w, aerr)
+ 		return
+ 	}
+-	// D5: 缓存键只用 tracking_id，detail/lang 不进键（换参数仍回旧响应）
+-	key := id
++	key := id + "|" + detail + "|" + lang
+ 	if b, ok := s.cache.get(key); ok {
+ 		w.Header().Set(HeaderCache, "hit")
+ 		writeRaw(w, http.StatusOK, b)
