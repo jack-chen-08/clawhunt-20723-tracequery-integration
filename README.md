@@ -15,10 +15,10 @@ variants/semi_d1..6  半成品：每组只坏一个断点（对着 G1..G6）
 variants/alt_1,alt_2 两支不同内部结构的正确实现
 mutants/cheat_a,b    规避式实现（假对账 / 假幂等）
 04_verifier/         run_verifier.py、run_matrix.py（与 _harness 字节一致）、suite/、kit_conf.json、REVIEW.md
-05_evidence/         matrix.json / matrix.txt / summary.json / 各目标原始 RESULT 日志
+evidence/         matrix.json / matrix.txt / summary.json / 各目标原始 RESULT 日志
 05_license/          MIT + 授权说明
 build.py             由 03_reference 派生 starter/variants/mutants 的确定性生成器
-gen_summary.py       真跑矩阵并把数字收进 05-evidence/summary.json
+gen_summary.py       真跑矩阵并把数字收进 evidence/summary.json
 PROVENANCE.md        产物来源与复算命令
 ```
 
@@ -36,7 +36,7 @@ python3 run_verifier.py ../03_reference        # 68/68
 python3 run_matrix.py | tail -3                # 12 个目标，末行 all_as_expected=True
 ```
 
-## 实测数字（`05_evidence/summary.json`，由 `gen_summary.py` 真跑产出）
+## 实测数字（`evidence/summary.json`，由 `gen_summary.py` 真跑产出）
 
 | 目标 | 通过/总数 | 红在哪 |
 |---|---|---|

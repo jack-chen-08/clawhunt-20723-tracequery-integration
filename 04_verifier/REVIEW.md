@@ -1,6 +1,6 @@
 # REVIEW · kit_20723 自审（kit 作者视角，逐项过一遍硬契约）
 
-日期 2026-12-29。审的是**实测**，不是稿面描述：所有数字来自 `05_evidence/matrix.json`。
+日期 2026-12-29。审的是**实测**，不是稿面描述：所有数字来自 `evidence/matrix.json`。
 
 ## 一、硬契约逐条核
 
@@ -63,5 +63,5 @@
 cd 04_verifier
 cmp run_verifier.py ../../_harness/run_verifier.py && cmp run_matrix.py ../../_harness/run_matrix.py && echo same
 python3 run_matrix.py | tail -3                 # all_as_expected=True
-cd .. && python3 gen_summary.py                 # 刷新 05-evidence/summary.json
+cd .. && python3 gen_summary.py                 # 刷新 evidence/summary.json
 ```

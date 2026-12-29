@@ -10,9 +10,9 @@
 
 ```bash
 cd 04_verifier
-python3 run_matrix.py        # 12 个目标逐跑，落盘 ../05-evidence/matrix.json + matrix.txt
+python3 run_matrix.py        # 12 个目标逐跑，落盘 ../evidence/matrix.json + matrix.txt
 cd ..
-python3 gen_summary.py       # 复跑并汇总，落盘 ../05-evidence/summary.json
+python3 gen_summary.py       # 复跑并汇总，落盘 ../evidence/summary.json
 ```
 
 预期：`all_as_expected=True`；`03_reference` 与 `variants/alt_1`、`variants/alt_2` 全绿（68/68），

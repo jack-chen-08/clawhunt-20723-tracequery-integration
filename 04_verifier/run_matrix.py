@@ -5,7 +5,7 @@
 期望：02_starter / variants/semi_d* / mutants/cheat_* 必须至少红一条；
 03_reference / variants/alt_1 / variants/alt_2 必须全绿。
 用法: python3 run_matrix.py            （在 04_verifier 目录下）
-落盘: ../05-evidence/matrix.json + ../05-evidence/matrix.txt
+落盘: ../evidence/matrix.json + ../evidence/matrix.txt
 """
 import json
 import subprocess
@@ -15,7 +15,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 BASE = HERE.parent
 VER = HERE / "run_verifier.py"
-EV = BASE / "05-evidence"
+EV = BASE / "evidence"
 EV.mkdir(exist_ok=True)
 
 TARGETS = [

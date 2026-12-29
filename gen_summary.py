@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""真跑一遍矩阵，把 05-evidence/matrix.json 的实测数字收进 05-evidence/summary.json。
+"""真跑一遍矩阵，把 evidence/matrix.json 的实测数字收进 evidence/summary.json。
 
 用法（在 kit 根目录）：python3 gen_summary.py
 """
@@ -13,7 +13,7 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
 VER_DIR = BASE / "04_verifier"
-EV = BASE / "05-evidence"
+EV = BASE / "evidence"
 
 
 def run_matrix():
@@ -84,7 +84,7 @@ def main():
         "notes": "16 个目标实测：starter 红 40 条；6 个 semi 各自只红本组、无串组；alt_1/alt_2 全绿；cheat_a 红 G2（假对账）、cheat_b 红 G6（重放二次副作用）。全离线 stdlib，上游替身为进程内 httptest。",
     }
     (EV / "summary.json").write_text(json.dumps(s, ensure_ascii=False, indent=1), encoding="utf-8")
-    print("all_as_expected=%s elapsed=%.1fs -> 05-evidence/summary.json" % (s["all_as_expected"], elapsed))
+    print("all_as_expected=%s elapsed=%.1fs -> evidence/summary.json" % (s["all_as_expected"], elapsed))
     return 0 if s["all_as_expected"] else 1
 
 

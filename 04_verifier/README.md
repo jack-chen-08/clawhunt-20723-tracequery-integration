@@ -5,7 +5,7 @@
 | 文件 | 说明 |
 |---|---|
 | `run_verifier.py` | 从 `../_harness/` 原样复制；把目标目录拷到临时目录，注入 `suite/`，跑 `kit_conf.json` 的 `cmd`，解析 `RESULT <label> ok\|FAIL` 与末行 `TOTAL p/t`。**与 harness 字节一致（未改一行）** |
-| `run_matrix.py` | 同上，跑 12 个目标：`pass` 目标必须全绿，`fail` 目标必须至少红一条；落 `../05-evidence/matrix.{json,txt}` |
+| `run_matrix.py` | 同上，跑 12 个目标：`pass` 目标必须全绿，`fail` 目标必须至少红一条；落 `../evidence/matrix.{json,txt}` |
 | `kit_conf.json` | 只改这个：`lang=go`、`cmd=go test ./suite -v -count=1 -vet=off`、`suite_src/suite_dst=suite/suite_test.go`、`timeout=900`、`GOPROXY=off` |
 | `suite/suite_test.go` | 68 条断言 / 7 组；自带 `httptest` 上游替身（不连外网、不 POST 外部地址） |
 | `smoke.sh` | 只 GET 的冒烟：起 `cmd/fakegw` + `cmd/api`，看 `/healthz` 与单查 |
@@ -16,7 +16,7 @@
 cd 04_verifier
 python3 run_verifier.py ../03_reference        # 单目标：68/68
 python3 run_matrix.py                          # 12 目标，末行 all_as_expected=True
-cd .. && python3 gen_summary.py                # 再跑一遍并把实测数字写进 05-evidence/summary.json
+cd .. && python3 gen_summary.py                # 再跑一遍并把实测数字写进 evidence/summary.json
 ```
 
 ## 断言协议（硬契约）
